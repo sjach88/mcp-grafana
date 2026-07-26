@@ -65,7 +65,7 @@ type Pattern struct {
 // here); the ds argument is currently unused but kept to mirror the
 // prom_backend constructor signature and to leave room for per-datasource
 // configuration (e.g. JSONData) without churning the call sites again.
-func newLokiClient(ctx context.Context, uid string, _ *models.DataSource) (*Client, error) {
+func newLokiClient(ctx context.Context, uid string, ds *models.DataSource) (*Client, error) {
 	cfg := mcpgrafana.GrafanaConfigFromContext(ctx)
 	grafanaURL := cfg.URL
 	resourcesBase, proxyBase := datasourceProxyPaths(uid)
@@ -80,6 +80,14 @@ func newLokiClient(ctx context.Context, uid string, _ *models.DataSource) (*Clie
 	// on 403/500 for compatibility with different managed Grafana deployments.
 	rt := newDatasourceFallbackTransport(transport, proxyBase, resourcesBase)
 
+	if maasGatewayCompat() {
+		// The MaaS gateway blocks every uid-addressed Loki route (proxy and
+		// resources alike); only the id-based short resource paths pass.
+		// No fallback needed — there is exactly one shape that works.
+		url = grafanaURL + maasDatasourceResourcesBase(ds)
+		rt = transport
+	}
+
 	client := &http.Client{
 		Transport: rt,
 	}
@@ -92,6 +100,11 @@ func newLokiClient(ctx context.Context, uid string, _ *models.DataSource) (*Clie
 
 // makeRequest makes an HTTP request to the Loki API and returns the response body
 func (c *Client) makeRequest(ctx context.Context, method, urlPath string, params url.Values) ([]byte, error) {
+	if maasGatewayCompat() {
+		// Gateway accepts ".../resources/labels" but not
+		// ".../resources/loki/api/v1/labels" — see maas_compat.go.
+		urlPath = maasStripLokiPrefix(urlPath)
+	}
 	fullURL := buildURL(c.baseURL, urlPath)
 
 	u, err := url.Parse(fullURL)

@@ -77,6 +77,19 @@ func newPrometheusBackend(ctx context.Context, uid string, ds *models.DataSource
 		return nil, fmt.Errorf("failed to create custom transport: %w", err)
 	}
 
+	if maasGatewayCompat() {
+		// The MaaS gateway forbids POST on every .../resources/* path
+		// ("Method POST for path ... is forbidden") and prefers the
+		// id-based base. GETs pass for prometheus, so always convert.
+		url = grafanaURL + maasDatasourceResourcesBase(ds)
+		rt = &postToGetRoundTripper{underlying: rt}
+		c, err := api.NewClient(api.Config{Address: url, RoundTripper: rt})
+		if err != nil {
+			return nil, fmt.Errorf("creating Prometheus client: %w", err)
+		}
+		return &prometheusBackend{api: promv1.NewAPI(c)}, nil
+	}
+
 	// Only convert POST→GET if the datasource is configured to use GET.
 	// The Prometheus client library sends POST first and only falls back to GET
 	// on 405/501 responses, but Grafana's datasource proxy returns 500 for POST

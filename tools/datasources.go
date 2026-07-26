@@ -358,6 +358,12 @@ type GetDatasourceByUIDParams struct {
 }
 
 func getDatasourceByUID(ctx context.Context, args GetDatasourceByUIDParams) (*models.DataSource, error) {
+	if maasGatewayCompat() {
+		// The MaaS gateway rejects /api/datasources/uid/{uid} for some
+		// datasource types (403 from the gateway, not Grafana) — resolve
+		// via the list + by-id endpoints instead. See maas_compat.go.
+		return getDatasourceByUIDViaList(ctx, args.UID)
+	}
 	c := mcpgrafana.GrafanaClientFromContext(ctx)
 	datasource, err := c.Datasources.GetDataSourceByUIDWithParams(
 		datasources.NewGetDataSourceByUIDParamsWithContext(ctx).WithUID(args.UID),
